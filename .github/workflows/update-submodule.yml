@@ -35,20 +35,25 @@ jobs:
         run: |
           set -euo pipefail
           git --version
-          # configure git identity for commit
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # clone the target repo (using PAT for auth)
           rm -rf target || true
           git clone https://x-access-token:${PAT}@github.com/${TARGET_REPO}.git target
           cd target
 
-          # If submodule doesn't exist in target repo, add it
+          # If submodule doesn't exist in target repo, add it and push that initial commit immediately
           if [ ! -f .gitmodules ] || ! git config --file .gitmodules --get-regexp path | grep -q "^submodule\\..*\\.path"; then
             echo "No .gitmodules present — creating submodule entry pointing to ${SOURCE_REPO}"
             git submodule add ${SOURCE_REPO} ${SUBMODULE_PATH} || true
+            git add .gitmodules ${SUBMODULE_PATH} || true
             git commit -m "chore(submodule): add ${SUBMODULE_PATH} submodule (added by workflow)" || echo "no submodule commit needed"
+
+            # Push the initial add commit so the target repo on GitHub gets the submodule metadata
+            git push https://x-access-token:${PAT}@github.com/${TARGET_REPO}.git HEAD:${TARGET_BRANCH}
+            # re-sync local clone to ensure subsequent operations use latest remote history
+            git fetch origin ${TARGET_BRANCH}
+            git reset --hard origin/${TARGET_BRANCH}
           fi
 
           # init and update the specific submodule
@@ -58,11 +63,10 @@ jobs:
           # go into the submodule and update to the source SHA
           cd ${SUBMODULE_PATH}
           git fetch --no-tags origin --depth=1 || true
-          # Try to checkout the exact commit (this will succeed if the commit exists in origin)
+
           if git rev-parse --verify ${SOURCE_SHA} >/dev/null 2>&1; then
             git checkout --detach ${SOURCE_SHA}
           else
-            # fetch more history and try again
             git fetch origin
             git checkout --detach ${SOURCE_SHA}
           fi
@@ -71,7 +75,7 @@ jobs:
           # stage the updated submodule gitlink
           git add ${SUBMODULE_PATH}
 
-          # If no changes, exit early
+          # If no changes to pointer, exit (nothing more to push)
           if git diff --cached --quiet; then
             echo "No change to submodule pointer (already at ${SOURCE_SHA}). Exiting."
             exit 0
@@ -80,4 +84,3 @@ jobs:
           # commit and push the updated gitlink
           git commit -m "chore(submodule): update ${SUBMODULE_PATH} -> ${SOURCE_SHA} (from ${GITHUB_REPOSITORY}@${GITHUB_SHA})"
           git push https://x-access-token:${PAT}@github.com/${TARGET_REPO}.git HEAD:${TARGET_BRANCH}
-
