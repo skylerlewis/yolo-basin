@@ -1,0 +1,83 @@
+name: Update storymap submodule in yolobasin.github.io
+
+on:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: update-storymap
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  update-submodule:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source repository (full history)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Prepare variables
+        run: |
+          echo "SOURCE_REPO=https://github.com/${GITHUB_REPOSITORY}.git" >> $GITHUB_ENV
+          echo "SOURCE_SHA=${GITHUB_SHA}" >> $GITHUB_ENV
+          echo "TARGET_REPO=yolobasin/yolobasin.github.io" >> $GITHUB_ENV
+          echo "TARGET_BRANCH=main" >> $GITHUB_ENV
+          echo "SUBMODULE_PATH=storymap" >> $GITHUB_ENV
+
+      - name: Clone target repo
+        env:
+          PAT: ${{ secrets.TARGET_REPO_PAT }}
+        run: |
+          set -euo pipefail
+          git --version
+          # configure git identity for commit
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # clone the target repo (using PAT for auth)
+          rm -rf target || true
+          git clone https://x-access-token:${PAT}@github.com/${TARGET_REPO}.git target
+          cd target
+
+          # If submodule doesn't exist in target repo, add it
+          if [ ! -f .gitmodules ] || ! git config --file .gitmodules --get-regexp path | grep -q "^submodule\\..*\\.path"; then
+            echo "No .gitmodules present — creating submodule entry pointing to ${SOURCE_REPO}"
+            git submodule add ${SOURCE_REPO} ${SUBMODULE_PATH} || true
+            git commit -m "chore(submodule): add ${SUBMODULE_PATH} submodule (added by workflow)" || echo "no submodule commit needed"
+          fi
+
+          # init and update the specific submodule
+          git submodule init ${SUBMODULE_PATH} || true
+          git submodule update --init --recursive ${SUBMODULE_PATH} || true
+
+          # go into the submodule and update to the source SHA
+          cd ${SUBMODULE_PATH}
+          git fetch --no-tags origin --depth=1 || true
+          # Try to checkout the exact commit (this will succeed if the commit exists in origin)
+          if git rev-parse --verify ${SOURCE_SHA} >/dev/null 2>&1; then
+            git checkout --detach ${SOURCE_SHA}
+          else
+            # fetch more history and try again
+            git fetch origin
+            git checkout --detach ${SOURCE_SHA}
+          fi
+          cd ..
+
+          # stage the updated submodule gitlink
+          git add ${SUBMODULE_PATH}
+
+          # If no changes, exit early
+          if git diff --cached --quiet; then
+            echo "No change to submodule pointer (already at ${SOURCE_SHA}). Exiting."
+            exit 0
+          fi
+
+          # commit and push the updated gitlink
+          git commit -m "chore(submodule): update ${SUBMODULE_PATH} -> ${SOURCE_SHA} (from ${GITHUB_REPOSITORY}@${GITHUB_SHA})"
+          git push https://x-access-token:${PAT}@github.com/${TARGET_REPO}.git HEAD:${TARGET_BRANCH}
+
