@@ -64,6 +64,15 @@ body a {
   padding-top: 150px;
 }
 
+/* inline SVG replacement for Font Awesome 5 'fa-chevron-up' (same metrics) */
+.icon-chevron-up {
+  display: inline-block;
+  height: 1em;
+  width: 0.875em;
+  vertical-align: -0.125em;
+  fill: currentColor;
+}
+
 #title {
 /*  position: absolute; */
   position: relative;
