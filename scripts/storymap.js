@@ -9,8 +9,8 @@ $(window).on('load', function() {
   const queryString = window.location.search;
   const urlParams = new URLSearchParams(queryString);
 
-  // Force retina display with ?retina= or ?retina=true
-  const DETECT_RETINA = urlParams.get('retina') === 'true' || urlParams.has('retina');
+  // Force retina display with ?retina or ?retina=true (but not ?retina=false)
+  const DETECT_RETINA = urlParams.has('retina') && urlParams.get('retina') !== 'false';
 
   // Get CSV inputs and use to execute initMap function
   $.get('csv/Options.csv', function(options) {
@@ -23,11 +23,10 @@ $(window).on('load', function() {
             $.csv.toObjects(galleries),
             $.csv.toObjects(birds)
           );
-        })
-      })
-    })
-  })
-});
+        });
+      });
+    });
+  });
 
   /**
   * Reformulates documentSettings as a dictionary, e.g.
@@ -180,8 +179,7 @@ $(window).on('load', function() {
 
     let currentlyInFocus; // integer to specify each chapter is currently in focus
     let overlay;  // URL of the overlay for in-focus chapter
-    let geoJsonOverlay = null;
-    let geoJsonOverlay2 = null;
+    let jsonGeneration = 0; // bumped whenever jsonLayers is cleared
 
     const headingList = [];
     const subheadingList = [];
@@ -217,7 +215,6 @@ $(window).on('load', function() {
           numberedMarkerCount += 1;
         }
 
-        // Use the second value (numberedMarkerCount) per your instruction:
         const markerNumber = numberedMarkerCount;
 
         const marker = L.marker([lat, lon], {
@@ -401,8 +398,67 @@ $(window).on('load', function() {
 
     let currentSection = '';
 
+    // Parse a "key: value; key: value" string into an object
+    function parseFeatureProperties(str) {
+      const props = {};
+      if (!str) { return props; }
+      const pairs = str.split(';');
+      for (let p = 0; p < pairs.length; p++) {
+        const parts = pairs[p].split(':');
+        if (parts.length === 2) {
+          props[parts[0].trim()] = parts[1].trim();
+        }
+      }
+      return props;
+    }
+
+    // Fetch a GeoJSON file and add it to jsonLayers, styled by feature properties
+    // falling back to the chapter's property string. Responses that arrive after
+    // the layers have been cleared for a newer chapter are discarded.
+    function loadGeoJsonOverlay(url, propsString, chapter, zoomTo) {
+      if (!url) { return; }
+      const generation = jsonGeneration;
+      $.getJSON(url, function(geojson) {
+        if (generation !== jsonGeneration) { return; }
+        const props = parseFeatureProperties(propsString);
+        const layer = L.geoJson(geojson, {
+          pane: chapter['Top Level Overlay'] ? 'topOverlayPane' : 'overlayPane',
+          style: function(feature) {
+            const fp = feature.properties || {};
+            return {
+              stroke: fp.stroke !== undefined ? fp.stroke : (props.stroke !== undefined ? props.stroke : true),
+              color: fp.color || props.color || '#ff0000',
+              weight: fp.weight || props.weight || 1,
+              opacity: fp.opacity || props.opacity || 0.5,
+              lineCap: fp.lineCap || props.lineCap || 'round',
+              lineJoin: fp.lineJoin || props.lineJoin || 'round',
+              dashArray: fp.dashArray || props.dashArray || '',
+              dashOffset: fp.dashOffset || props.dashOffset || '',
+              fill: fp.fill || props.fill || false,
+              fillColor: fp.fillColor || props.fillColor || '#ffffff',
+              fillOpacity: fp.fillOpacity || props.fillOpacity || 0.5,
+              fillRule: fp.fillRule || props.fillRule || 'evenodd',
+            };
+          }
+        });
+        layer.addTo(jsonLayers);
+
+        if (zoomTo && layer.getBounds().isValid()) {
+          map.flyToBounds(layer.getBounds(), {
+            maxZoom: MAX_ZOOM,
+            animate: true,
+            duration: 0.75, // default is 2 seconds
+          });
+        }
+      }).fail(function(jqxhr, status, err) {
+        console.error('GeoJSON load failed: ' + url, status, err);
+      });
+    }
+
+
     // Execute whenever the map scrolls, or on initial load
-    $('div#contents').scroll(updateMap);
+    // (wrapped so jQuery's event object isn't passed in as `initial`)
+    $('div#contents').scroll(function() { updateMap(false); });
 
     function updateMap(initial = false) {
       const currentPosition = $('div#contents').scrollTop();
@@ -486,9 +542,7 @@ $(window).on('load', function() {
           // Remove GeoJson overlay layer(s) existing (unless there is no marker)
           if (c['Longitude']) {
             jsonLayers.clearLayers();
-            // reset references
-            geoJsonOverlay = null;
-            geoJsonOverlay2 = null;
+            jsonGeneration += 1; // invalidates any GeoJSON requests still in flight
           }
 
           // Fade out the map if there is no marker
@@ -498,89 +552,9 @@ $(window).on('load', function() {
             $('#map').css('opacity', 0.33);
           }
 
-          if (c['GeoJSON Overlay']) {
-            // capture chapter c in this block
-            (function(chapter) {
-              $.getJSON(chapter['GeoJSON Overlay'], function(geojson) {
-
-                // Parse properties string into a JS object
-                let props = {};
-
-                if (chapter['GeoJSON Feature Properties']) {
-                  const propsArray = chapter['GeoJSON Feature Properties'].split(';');
-                  props = {};
-                  for (let p = 0; p < propsArray.length; p++) {
-                    const parts = propsArray[p].split(':');
-                    if (parts.length === 2) {
-                      props[ parts[0].trim() ] = parts[1].trim();
-                    }
-                  }
-                }
-
-                geoJsonOverlay = L.geoJson(geojson, {
-                  pane: chapter['Top Level Overlay'] ? 'topOverlayPane' : 'overlayPane',
-                  style: function(feature) {
-                    return {
-                      stroke: feature.properties && feature.properties.stroke !== undefined ? feature.properties.stroke : (props.stroke !== undefined ? props.stroke : true),
-                      color: (feature.properties && feature.properties.color) || props.color || '#ff0000',
-                      weight: (feature.properties && feature.properties.weight) || props.weight || 1,
-                      opacity: (feature.properties && feature.properties.opacity) || props.opacity || 0.5,
-                      lineCap: (feature.properties && feature.properties.lineCap) || props.lineCap || 'round',
-                      lineJoin: (feature.properties && feature.properties.lineJoin) || props.lineJoin || 'round',
-                      dashArray: (feature.properties && feature.properties.dashArray) || props.dashArray || '',
-                      dashOffset: (feature.properties && feature.properties.dashOffset) || props.dashOffset || '',
-                      fill: (feature.properties && feature.properties.fill) || props.fill || false,
-                      fillColor: (feature.properties && feature.properties.fillColor) || props.fillColor || '#ffffff',
-                      fillOpacity: (feature.properties && feature.properties.fillOpacity) || props.fillOpacity || 0.5,
-                      fillRule: (feature.properties && feature.properties.fillRule) || props.fillRule || 'evenodd',
-                    }
-                  }
-                });
-
-                geoJsonOverlay.addTo(jsonLayers);
-              }).fail(function(err){ console.error('GeoJSON load failed', err); });
-            })(c);
-          }
-          
-          if (c['GeoJSON Overlay 2']) {
-            (function(chapter) {
-              $.getJSON(chapter['GeoJSON Overlay 2'], function(geojson) {
-
-                let props = {};
-                if (chapter['GeoJSON Feature Properties 2']) {
-                  const propsArray = chapter['GeoJSON Feature Properties 2'].split(';');
-                  for (let p = 0; p < propsArray.length; p++) {
-                    const parts = propsArray[p].split(':');
-                    if (parts.length === 2) {
-                      props[ parts[0].trim() ] = parts[1].trim();
-                    }
-                  }
-                }
-
-                geoJsonOverlay2 = L.geoJson(geojson, {
-                  pane: chapter['Top Level Overlay'] ? 'topOverlayPane' : 'overlayPane',
-                  style: function(feature) {
-                    return {
-                      stroke: feature.properties && feature.properties.stroke !== undefined ? feature.properties.stroke : (props.stroke !== undefined ? props.stroke : true),
-                      color: (feature.properties && feature.properties.color) || props.color || '#ff0000',
-                      weight: (feature.properties && feature.properties.weight) || props.weight || 1,
-                      opacity: (feature.properties && feature.properties.opacity) || props.opacity || 0.5,
-                      lineCap: (feature.properties && feature.properties.lineCap) || props.lineCap || 'round',
-                      lineJoin: (feature.properties && feature.properties.lineJoin) || props.lineJoin || 'round',
-                      dashArray: (feature.properties && feature.properties.dashArray) || props.dashArray || '',
-                      dashOffset: (feature.properties && feature.properties.dashOffset) || props.dashOffset || '',
-                      fill: (feature.properties && feature.properties.fill) || props.fill || false,
-                      fillColor: (feature.properties && feature.properties.fillColor) || props.fillColor || '#ffffff',
-                      fillOpacity: (feature.properties && feature.properties.fillOpacity) || props.fillOpacity || 0.5,
-                      fillRule: (feature.properties && feature.properties.fillRule) || props.fillRule || 'evenodd',
-                    }
-                  }
-                });
-                
-                geoJsonOverlay2.addTo(jsonLayers);
-              }).fail(function(err){ console.error('GeoJSON2 load failed', err); });
-            })(c);
-          }
+          // Load GeoJSON overlay(s); zoom to the first one if 'Zoom to GeoJSON' is set
+          loadGeoJsonOverlay(c['GeoJSON Overlay'], c['GeoJSON Feature Properties'], c, !!c['Zoom to GeoJSON']);
+          loadGeoJsonOverlay(c['GeoJSON Overlay 2'], c['GeoJSON Feature Properties 2'], c, false);
         
           // Add chapter's overlay tiles if specified in options
           if (c['Tile Overlay']) {
@@ -592,30 +566,12 @@ $(window).on('load', function() {
               maxNativeZoom: DETECT_RETINA ? (L.Browser.retina ? (maxNativeZoomLevel - 1) : maxNativeZoomLevel) : maxNativeZoomLevel,
             }
 
-            if (map.hasLayer(overlay)) {
-              // attempt to compare by URL where possible; fallback: remove and re-add
-              let needReplace = true;
-              try {
-                const currentTileUrl = overlay.getTileUrl ? overlay.getTileUrl({x:0,y:0}) : null;
-                const newTileUrl = c['Tile Overlay'].replace('{x}','0').replace('{y}','0').replace('{z}',Math.round(map.getZoom()).toString());
-                if (currentTileUrl && newTileUrl && currentTileUrl !== newTileUrl) {
-                  needReplace = true;
-                } else if (currentTileUrl && newTileUrl && currentTileUrl === newTileUrl) {
-                  needReplace = false;
-                }
-              } catch (err) {
-                needReplace = true;
-              }
-
-              if (needReplace) {
-                try { map.removeLayer(overlay); } catch (e) {}
-                overlay = L.tileLayer(c['Tile Overlay'], overlayParams);
-                overlay.addTo(map);
-              } 
-            } else {
+            // replace the overlay only if the tile URL template changed
+            if (!map.hasLayer(overlay) || overlay._url !== c['Tile Overlay']) {
+              if (overlay && map.hasLayer(overlay)) { map.removeLayer(overlay); }
               overlay = L.tileLayer(c['Tile Overlay'], overlayParams);
               overlay.addTo(map);
-            };
+            }
             
             overlay.setOpacity(c['Tile Overlay Opacity'] ? c['Tile Overlay Opacity'] : 1);
             
@@ -623,7 +579,7 @@ $(window).on('load', function() {
             // remove the overlay layer if it's not needed (keep it if the next slide is faded out)
             if (map.hasLayer(overlay)) {
               if (c['Longitude']) {
-                try { map.removeLayer(overlay); } catch (e) {}
+                map.removeLayer(overlay);
               }
             }
           }
@@ -642,19 +598,6 @@ $(window).on('load', function() {
 
           // and close the lightbox if it's open
           closeLightbox();
-
-          // zoom to geojson if specified
-          if ((c['Zoom to GeoJSON']) && geoJsonOverlay) { 
-            try {
-              map.flyToBounds(geoJsonOverlay.getBounds(), {
-                maxZoom: MAX_ZOOM,
-                animate: true,
-                duration: 0.75, // default is 2 seconds
-              });
-            } catch (err) {
-              console.warn('flyToBounds failed', err);
-            }
-          }
 
           // No need to iterate through the following chapters
           break;
@@ -697,13 +640,11 @@ $(window).on('load', function() {
           $('div#contents').animate({
             scrollTop: pixels + 'px'}, 0);
         });
-        try {
-          bounds.push(markers[i].getLatLng());
-        } catch (e) {}
+        bounds.push(markers[i].getLatLng());
 
         markers[i]['Section'] = chapters[i]['Section'];
         if (markers[i]._icon) {
-          markers[i]._icon.className = markers[i]._icon.className += ' marker-section-inactive';
+          markers[i]._icon.className += ' marker-section-inactive';
         }
       }
     }  
@@ -855,4 +796,6 @@ $(window).on('load', function() {
     (rv[x[key]] = rv[x[key]] || []).push(x);
     return rv;
   }, {});
-};
+  }
+
+});
