@@ -1,6 +1,12 @@
+// Start fetching the CSV inputs in parallel right away, rather than one after
+// another once the page has finished loading
+const csvRequests = ['Options', 'Chapters', 'Galleries', 'Birds'].map(function(name) {
+  return $.get('csv/' + name + '.csv');
+});
+
 $(window).on('load', function() {
 
-  var documentSettings = {};
+  const documentSettings = {};
 
   // Some constants, such as default settings
   const MAX_ZOOM = 16;
@@ -12,20 +18,17 @@ $(window).on('load', function() {
   // Force retina display with ?retina or ?retina=true (but not ?retina=false)
   const DETECT_RETINA = urlParams.has('retina') && urlParams.get('retina') !== 'false';
 
-  // Get CSV inputs and use to execute initMap function
-  $.get('csv/Options.csv', function(options) {
-    $.get('csv/Chapters.csv', function(chapters) {
-      $.get('csv/Galleries.csv', function(galleries) {
-        $.get('csv/Birds.csv', function(birds) {
-          initMap(
-            $.csv.toObjects(options),
-            $.csv.toObjects(chapters),
-            $.csv.toObjects(galleries),
-            $.csv.toObjects(birds)
-          );
-        });
-      });
-    });
+  // Once all CSV inputs have arrived, parse them and build the map
+  $.when.apply($, csvRequests).done(function(options, chapters, galleries, birds) {
+    // with multiple requests, each argument is [data, statusText, jqXHR]
+    initMap(
+      $.csv.toObjects(options[0]),
+      $.csv.toObjects(chapters[0]),
+      $.csv.toObjects(galleries[0]),
+      $.csv.toObjects(birds[0])
+    );
+  }).fail(function(jqxhr, status, err) {
+    console.error('Failed to load CSV inputs', status, err);
   });
 
   /**
@@ -67,8 +70,8 @@ $(window).on('load', function() {
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
       attribution: '© Esri',
       minZoom: 0,
-      maxZoom: 11, 
-      transparency: true, 
+      maxZoom: 11,
+      transparency: true,
       opacity: 0.5,
       detectRetina: DETECT_RETINA,
     }).addTo(map);
@@ -77,8 +80,8 @@ $(window).on('load', function() {
       attribution: '© USGS',
       minZoom: DETECT_RETINA ? (L.Browser.retina ? 11 : 12) : 12,
       maxZoom: 20,
-      maxNativeZoom: DETECT_RETINA ? (L.Browser.retina ? 15 : 16) : 16, 
-      transparency: true, 
+      maxNativeZoom: DETECT_RETINA ? (L.Browser.retina ? 15 : 16) : 16,
+      transparency: true,
       opacity: 0.6,
       detectRetina: DETECT_RETINA,
     }).addTo(map);
@@ -110,14 +113,12 @@ $(window).on('load', function() {
     map.createPane('topOverlayPane');
     map.getPane('topOverlayPane').style.zIndex = 403;
   }
-  
-  function initMap(options, chapters, galleries, birds) { 
+
+  function initMap(options, chapters, galleries, birds) {
 
     createDocumentSettings(options);
 
     const chapterContainerMargin = 20; // this needs to match .chapter-container top+bottom margin in CSS
-
-    let paused = false;
 
     document.title = getSetting('_mapTitle');
     $('#header').append('<h1>' + (getSetting('_mapTitle') || '') + '</h1>');
@@ -174,7 +175,6 @@ $(window).on('load', function() {
     }
 
     const pixelsAbove = [];
-    let chapterCount = 0;
     let numberedMarkerCount = 0;
 
     let currentlyInFocus; // integer to specify each chapter is currently in focus
@@ -182,11 +182,10 @@ $(window).on('load', function() {
     let jsonGeneration = 0; // bumped whenever jsonLayers is cleared
 
     const headingList = [];
-    const subheadingList = [];
 
     // propagate chapters: if each chapter doesn't have a heading, use the last non-null heading
     for (let i = 0; i < chapters.length; i++) {
-      let headingIndex = parseInt(i, 10);
+      let headingIndex = i;
       while ((!chapters[i]['Section']) && (headingIndex >= 0)) {
         chapters[i]['Section'] = chapters[headingIndex]['Chapter'];
         chapters[i]['SectionIndex'] = headingIndex;
@@ -200,16 +199,27 @@ $(window).on('load', function() {
     // get bird taxon accessor, e.g. b['norsho'][0] for northern shoveler
     const b = groupArrayOfObjects(birds, "Taxon ID");
 
+    // map of file extensions to the HTML element used to display them
+    const mediaTypes = {
+      'jpg': 'img',
+      'jpeg': 'img',
+      'png': 'img',
+      'tiff': 'img',
+      'gif': 'img',
+      'mp3': 'audio',
+      'ogg': 'audio',
+      'wav': 'audio',
+      'mp4': 'video',
+    };
+
+    const enableLightbox = getSetting('_enableLightbox') === 'yes';
+
     for (let i = 0; i < chapters.length; i++) {
       const c = chapters[i];
-      const cPrev = chapters[i-1];
-      const cNext = chapters[i+1];
 
       if ( !isNaN(parseFloat(c['Latitude'])) && !isNaN(parseFloat(c['Longitude']))) {
         const lat = parseFloat(c['Latitude']);
         const lon = parseFloat(c['Longitude']);
-
-        chapterCount += 1;
 
         if (c['Marker'] === 'Numbered') {
           numberedMarkerCount += 1;
@@ -278,7 +288,7 @@ $(window).on('load', function() {
 
         const galleryId = c['Media Link'].substring(8,);
         const galleryItems = g[galleryId] || [];
-        
+
         for (let item = 0; item < galleryItems.length; item++) {
           const galleryItem = galleryItems[item];
           media = $('<img>', {
@@ -286,9 +296,8 @@ $(window).on('load', function() {
             'loading': 'lazy',
             'alt': galleryItem['Caption'],
             'class': i == 0 ? 'gallery-first-item' : 'gallery-other-item',
-          });  
+          });
 
-          const enableLightbox = getSetting('_enableLightbox') === 'yes' ? true : false;
           if (enableLightbox) {
             const lightboxWrapper = $('<a></a>', {
               'data-lightbox': galleryId,
@@ -298,7 +307,7 @@ $(window).on('load', function() {
             });
             media = lightboxWrapper.append(media);
           }
-          
+
           mediaContainer.append(media);
         }
 
@@ -306,22 +315,11 @@ $(window).on('load', function() {
       }
 
 
-      // If not YouTube: either audio or image
-      const mediaTypes = {
-        'jpg': 'img',
-        'jpeg': 'img',
-        'png': 'img',
-        'tiff': 'img',
-        'gif': 'img',
-        'mp3': 'audio',
-        'ogg': 'audio',
-        'wav': 'audio',
-        'mp4': 'video',
-      }
+      // If not YouTube or a gallery: either audio, video or image
 
       const mediaExt = c['Media Link'] ? c['Media Link'].split('.').pop().toLowerCase() : '';
       const mediaType = mediaTypes[mediaExt];
-      
+
       if (mediaType) {
         if (mediaType == 'img') {
           media = $('<img>', {
@@ -354,12 +352,10 @@ $(window).on('load', function() {
       if (c['Chapter']) {
         container.append('<h2 class="chapter-header">' + c['Chapter'] + '</h2>');
         headingList.push({'index': i, 'name': c['Chapter']});
-      };
+      }
       if (c['Subchapter']) {
         container.append('<h3 class="chapter-subheader">' + c['Subchapter'] + '</h3>');
-        // Note: original code referenced headingIndex here which may be undefined; preserve behavior by using c.SectionIndex if present
-        subheadingList.push({'index': i, 'sectionIndex': c['SectionIndex'] || 0 ,'name': c['Chapter']});
-      };
+      }
       container
         .append(media ? mediaContainer : '')
         .append(media ? source : '')
@@ -382,7 +378,7 @@ $(window).on('load', function() {
         'max-height': imgContainerHeight + 'px',
       });
     }
-    
+
     const scrollThreshold = 120; //80;
 
     // For each block (chapter), calculate how many pixels above it
@@ -391,7 +387,7 @@ $(window).on('load', function() {
     const navHeight = $('div#nav').outerHeight(true);
     pixelsAbove[0] = headerHeight + navHeight - scrollThreshold; // this controls how far down you have to scroll to trigger the next chapter
     for (let i = 1; i < chapters.length; i++) {
-      pixelsAbove[i] = $('#container' + i).offset().top - titleHeight - navHeight - 200;  
+      pixelsAbove[i] = $('#container' + i).offset().top - titleHeight - navHeight - 200;
       // change at 100 pixels from top of scroll area
     }
     pixelsAbove.push(Number.MAX_VALUE);
@@ -456,26 +452,34 @@ $(window).on('load', function() {
     }
 
 
+    // elements touched on every scroll event, looked up once
+    const $contents = $('div#contents');
+    const $chapterContainers = $('.chapter-container');
+    let navFixed = null; // whether the nav bar is currently pinned to the top
+
     // Execute whenever the map scrolls, or on initial load
     // (wrapped so jQuery's event object isn't passed in as `initial`)
-    $('div#contents').scroll(function() { updateMap(false); });
+    $contents.scroll(function() { updateMap(false); });
 
     function updateMap(initial = false) {
-      const currentPosition = $('div#contents').scrollTop();
+      const currentPosition = $contents.scrollTop();
 
-      // Make navbar fix to top on scroll
-      if (currentPosition >= titleHeight + headerHeight) {
-        $('#nav-bar').css('position', 'absolute').css('top',titleHeight);
-        $('#back-to-top').css('visibility', 'visible');
+      // Make navbar fix to top on scroll (only touch the DOM when the state flips)
+      const shouldFix = currentPosition >= titleHeight + headerHeight;
+      if (shouldFix !== navFixed) {
+        navFixed = shouldFix;
+        if (shouldFix) {
+          $('#nav-bar').css('position', 'absolute').css('top', titleHeight);
+          $('#back-to-top').css('visibility', 'visible');
+        } else {
+          $('#nav-bar').css('position', 'static');
+          $('#back-to-top').css('visibility', 'hidden');
+        }
       }
-      if (currentPosition < titleHeight + headerHeight) {
-        $('#nav-bar').css('position', 'static');
-        $('#back-to-top').css('visibility', 'hidden');
-      }
-      
+
       // define what happens when we scroll
       for (let i = 0; i < pixelsAbove.length - 1; i++) {
-        
+
         // execute the following if we have scrolled to a new section
         if ( (currentPosition >= pixelsAbove[i]
           && currentPosition < (pixelsAbove[i+1] - 2 * chapterContainerMargin)
@@ -487,8 +491,8 @@ $(window).on('load', function() {
 
           // Remove styling for the old in-focus chapter and
           // add it to the new active chapter
-          $('.chapter-container').removeClass("in-focus").addClass("out-focus");
-          $('div#container' + i).addClass("in-focus").removeClass("out-focus");
+          $chapterContainers.removeClass("in-focus").addClass("out-focus");
+          $chapterContainers.eq(i).addClass("in-focus").removeClass("out-focus");
 
           currentlyInFocus = i;
           markActiveColor(currentlyInFocus);
@@ -510,21 +514,12 @@ $(window).on('load', function() {
                   markers[j]._icon.className = markers[j]._icon.className.replace('marker-section-inactive', 'marker-section-active');
                 }
               }
-            }      
-          } 
+            }
+          }
 
-          const currentCenter = map.getCenter();
-          const currentLat = currentCenter ? roundFloat(currentCenter.lat, 5) : null;
-          const currentLon = currentCenter ? roundFloat(currentCenter.lng, 5) : null;
-          const currentZoom = Math.round(map.getZoom());
-          const newLat = parseFloat(c['Latitude']) ? roundFloat(parseFloat(c['Latitude']), 5) : null;
-          const newLon = parseFloat(c['Longitude']) ? roundFloat(parseFloat(c['Longitude']), 5) : null;
-          const newZoom = parseInt(c['Zoom'] ? c['Zoom'] : currentZoom, 10);
-          
           // Fly to the new marker destination if latitude and longitude exist
-          if ((c['Latitude'] && c['Longitude'])
-          ) { 
-            const zoom = c['Zoom'] ? parseInt(c['Zoom'], 10) : currentZoom;
+          if (c['Latitude'] && c['Longitude']) {
+            const zoom = c['Zoom'] ? parseInt(c['Zoom'], 10) : Math.round(map.getZoom());
             map.flyTo([c['Latitude'], c['Longitude']], zoom, {
               animate: true,
               duration: 0.75, // default is 2 seconds
@@ -538,7 +533,7 @@ $(window).on('load', function() {
             $('#non-map-content').append('<div id="non-map-content-inner">' + c['Non-Map Content'] + '</div>');
             $('#non-map-content').show();
           }
-          
+
           // Remove GeoJson overlay layer(s) existing (unless there is no marker)
           if (c['Longitude']) {
             jsonLayers.clearLayers();
@@ -555,7 +550,7 @@ $(window).on('load', function() {
           // Load GeoJSON overlay(s); zoom to the first one if 'Zoom to GeoJSON' is set
           loadGeoJsonOverlay(c['GeoJSON Overlay'], c['GeoJSON Feature Properties'], c, !!c['Zoom to GeoJSON']);
           loadGeoJsonOverlay(c['GeoJSON Overlay 2'], c['GeoJSON Feature Properties 2'], c, false);
-        
+
           // Add chapter's overlay tiles if specified in options
           if (c['Tile Overlay']) {
 
@@ -572,9 +567,9 @@ $(window).on('load', function() {
               overlay = L.tileLayer(c['Tile Overlay'], overlayParams);
               overlay.addTo(map);
             }
-            
+
             overlay.setOpacity(c['Tile Overlay Opacity'] ? c['Tile Overlay Opacity'] : 1);
-            
+
           } else {
             // remove the overlay layer if it's not needed (keep it if the next slide is faded out)
             if (map.hasLayer(overlay)) {
@@ -618,7 +613,7 @@ $(window).on('load', function() {
     $('#space-at-the-bottom a').click(function() {
       $('#contents').animate({
         scrollTop: 0
-      }, 0) 
+      }, 0)
      });
 
 
@@ -647,7 +642,7 @@ $(window).on('load', function() {
           markers[i]._icon.className += ' marker-section-inactive';
         }
       }
-    }  
+    }
     if (bounds.length > 0) {
       map.fitBounds(bounds);
     }
@@ -661,7 +656,7 @@ $(window).on('load', function() {
     const navBar = $('<ol>', {
       id: 'nav-bar',
     });
-    
+
     // Create heading navigation bar
     for (let i = 0; i < headingList.length; i++) {
       headingList[i]['button'] = $('<a>', {
@@ -669,7 +664,7 @@ $(window).on('load', function() {
         }).append(headingList[i]['name']);
       headingList[i]['wrapper'] = $('<li>', {
           class: 'nav-heading-item',
-          id: 'nav-heading-item-' + + headingList[i]['index'],
+          id: 'nav-heading-item-' + headingList[i]['index'],
         }).append(headingList[i]['button']);
       navBar.append(headingList[i]['wrapper']);
     }
@@ -683,18 +678,17 @@ $(window).on('load', function() {
         scrollTop: '0px'}, 0);
     });
 
-    const titleHeight2 = $('div#title').outerHeight(true);
-    const headerHeight2 = $('div#header').outerHeight(true);
-    const navHeight2 = $('div#nav').outerHeight(true);
-    
+    // nav height now that the nav bar has been added (navHeight above was measured before)
+    const navHeightWithBar = $('div#nav').outerHeight(true);
+
     // Update links in navigation bar
     for (let i = 0; i < headingList.length; i++) {
       headingList[i]['button'].data('position', $('#container' + headingList[i]['index']).offset().top);
       headingList[i]['button'].click(function() {
-        const target = $(this).data('position') - titleHeight2 - navHeight2 - scrollThreshold; // - 120
+        const target = $(this).data('position') - titleHeight - navHeightWithBar - scrollThreshold;
         $('#contents').animate({
           scrollTop: target
-        }, 0) // getDuration(target, '#contents', 0.5))
+        }, 0);
       });
     }
 
@@ -707,6 +701,7 @@ $(window).on('load', function() {
       const tooltipImage = $('<img>', {
         class: 'tooltip-image',
         src: 'media/boa_plates_web/' + tooltipImageId + '.jpg',
+        loading: 'lazy', // tooltips are hidden until hovered; don't fetch all plates up front
       });
       const tooltipLinks = $('<ul>')
         .append($('<li>').append('<a href="https://www.allaboutbirds.org/guide/' + taxon + '" target=_blank>Bird Guide</a>'))
@@ -732,22 +727,9 @@ $(window).on('load', function() {
       if (containerId > 0) {
         const target = $('#container' + containerId).offset().top - titleHeight - navHeight - scrollThreshold;
         $('#contents').animate({
-          scrollTop: target 
-        }, 0) // getDuration(target, '#contents', 0.5));
+          scrollTop: target
+        }, 0);
       }
-    } 
-
-    // Add Google Analytics if the ID exists
-    const ga = getSetting('_googleAnalytics');
-    if ( ga && ga.length >= 10 ) {
-      const gaScript = document.createElement('script');
-      gaScript.setAttribute('src','https://www.googletagmanager.com/gtag/js?id=' + ga);
-      document.head.appendChild(gaScript);
-
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      gtag('js', new Date());
-      gtag('config', ga);
     }
 
 
@@ -773,22 +755,6 @@ $(window).on('load', function() {
     if (overlay) overlay.style.display = "none";
     if (lb) lb.style.display = "none";
   }
-
-  // calculates a duration for scrolling
-  // rate e.g. 0.5 = 1000px/500ms
-  // context e.g. window or '#content'
-  function getDuration(target, context, rate) {
-    const currentTop = $(context).scrollTop();
-    const distance = Math.abs(currentTop - target);
-    return distance * rate;
-  }
-
-   // Method for precise rounding of floats
-  const roundFloat = function(num, places) {
-   const p = Math.pow(10, places);
-   const n = (num * p) * (1 + Number.EPSILON);
-   return Math.round(n) / p;
- }
 
   function groupArrayOfObjects(list, key) {
    // https://www.codegrepper.com/code-examples/javascript/how+to+group+similar+data+in+javascript

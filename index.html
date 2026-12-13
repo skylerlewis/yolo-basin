@@ -17,6 +17,11 @@
   <link rel="icon" type="image/png" href="./favicon.png">
   <title>Leaflet Storymap</title>
 
+  <!-- Warm up connections to third-party hosts used during first render -->
+  <link rel="preconnect" href="https://server.arcgisonline.com">
+  <link rel="preconnect" href="https://basemap.nationalmap.gov">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
   <!-- Load Leaflet CSS and JS-->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.7.1/dist/leaflet.css"
     integrity="sha512-xodZBNTC5n17Xt2atTPuE1HxjVMSvLVW9ocqUKLsCC5CXdbqCmblAshOMAS6/keqq/sMZMZ19scR4PsZChSR7A=="
@@ -25,15 +30,8 @@
     integrity="sha512-XQoYMqMTK8LvdxXYG3nZ448hOEQiglfqkJs1NOQV44cWnUrBc8PkAOcXy20w0vlaXaVUearIOBhiXZ5V3ynxwA=="
     crossorigin=""></script>
 
-  <!-- Load Leaflet basemap providers -->
-  <!--<script src="https://unpkg.com/leaflet-providers@1.10.2/leaflet-providers.js"></script>-->
-  <script src="scripts/leaflet-providers.js"></script> 
-
   <!-- Load jQuery  -->
   <script src="https://cdn.jsdelivr.net/npm/jquery@3.5.1/dist/jquery.min.js"></script>
-
-  <!-- Load PapaParse -->
-  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.3.0/papaparse.min.js"></script>
 
   <!-- Load Lightbox -->
   <script src="scripts/lightbox/js/lightbox.js"></script>
@@ -41,23 +39,16 @@
 
   <!-- Load Font-Awesome -->
   <link rel="stylesheet" href="https://use.fontawesome.com/releases/v5.8.1/css/all.css" integrity="sha384-50oBUHEmvpQ+1lW4y57PTFmhCaXp0ML5d60M1M7uH2+nqUivzIebhndOJK28anvf" crossorigin="anonymous">
-  
+
   <!-- Load other CSS styles-->
-  <!--<link rel="stylesheet" href="markers/leaflet.extra-markers.min.css">-->
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/style-desktop.css">
   <link rel="stylesheet" href="css/style-mobile.css">
   <link rel="stylesheet" href="css/style-print.css">
   <link rel="stylesheet" href="css/loader.css">
-  
-  <!-- Load selected Google Fonts -->
-  <!--<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Libre%20Franklin:ital,wght@0,300;0,400;0,600;1,300;1,400;1,600&display=swap">-->
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Lato:ital,wght@0,300;0,400;0,700;1,300;1,400;1,700&display=swap">
 
-  <!-- Load Stamen tile layers -->
-  <!--<script src="http://maps.stamen.com/js/tile.stamen.js"></script>-->
-  <!--<script src="https://stamen-maps.a.ssl.fastly.net/js/tile.stamen.js"></script>-->
-  
+  <!-- Load selected Google Fonts -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Lato:ital,wght@0,300;0,400;0,700;1,300;1,400;1,700&display=swap">
 </head>
 
 <body>
@@ -73,7 +64,7 @@
       <div id="top"></div>
     </div>
   </div>
-  
+
   <div class="loader">Loading...</div>
   <div id="map"></div>
   <script type="text/javascript">
@@ -95,8 +86,7 @@
     map.on('drag', function() {
         map.panInsideBounds(bounds, { animate: false });
     });
-
-    </script>
+  </script>
 
   <div id="legend">
     <img id="legend-image" src="" />
@@ -106,17 +96,9 @@
     <div id="non-map-content-inner"></div>
   </div>
 
-<!--  <div id="map-overlay"></div>-->
-
-  <script type="text/javascript" src="google-doc-url.js"></script>
-  <script type="text/javascript" src="markers/leaflet.extra-markers.min.js"></script>
   <script type="text/javascript" src="scripts/constants.js"></script>
   <script type="text/javascript" src="scripts/jquery.csv.js"></script>
   <script type="text/javascript" src="scripts/storymap.js"></script>
-
-  <!-- load vanilla-lazyload for lazy loading images -->
-  <script type="text/javascript" src="scripts/lazyload.min.js"></script>
-  <!-- <script src="https://cdn.jsdelivr.net/npm/vanilla-lazyload@17.8.2/dist/lazyload.min.js"></script> -->  
 
 </body>
 </html>
