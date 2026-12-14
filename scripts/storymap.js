@@ -455,7 +455,7 @@ $(window).on('load', function() {
     // elements touched on every scroll event, looked up once
     const $contents = $('div#contents');
     const $chapterContainers = $('.chapter-container');
-    let navFixed = null; // whether the nav bar is currently pinned to the top
+    let scrolledPastHeader = null; // whether the header has scrolled out of view
 
     // Execute whenever the map scrolls, or on initial load
     // (wrapped so jQuery's event object isn't passed in as `initial`)
@@ -464,17 +464,12 @@ $(window).on('load', function() {
     function updateMap(initial = false) {
       const currentPosition = $contents.scrollTop();
 
-      // Make navbar fix to top on scroll (only touch the DOM when the state flips)
-      const shouldFix = currentPosition >= titleHeight + headerHeight;
-      if (shouldFix !== navFixed) {
-        navFixed = shouldFix;
-        if (shouldFix) {
-          $('#nav-bar').css('position', 'absolute').css('top', titleHeight);
-          $('#back-to-top').css('visibility', 'visible');
-        } else {
-          $('#nav-bar').css('position', 'static');
-          $('#back-to-top').css('visibility', 'hidden');
-        }
+      // Show the back-to-top button (mobile) once the header has scrolled away.
+      // (Pinning the nav bar is handled in CSS with position: sticky.)
+      const pastHeader = currentPosition >= titleHeight + headerHeight;
+      if (pastHeader !== scrolledPastHeader) {
+        scrolledPastHeader = pastHeader;
+        $('#back-to-top').css('visibility', pastHeader ? 'visible' : 'hidden');
       }
 
       // define what happens when we scroll
