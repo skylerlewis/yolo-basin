@@ -118,8 +118,6 @@ $(window).on('load', function() {
 
     createDocumentSettings(options);
 
-    const chapterContainerMargin = 20; // this needs to match .chapter-container top+bottom margin in CSS
-
     document.title = getSetting('_mapTitle');
     $('#header').append('<h1>' + (getSetting('_mapTitle') || '') + '</h1>');
     $('#header').append('<p class="map-subtitle">' + (getSetting('_mapSubtitle') || '') + '</p>');
@@ -174,7 +172,6 @@ $(window).on('load', function() {
       }
     }
 
-    const pixelsAbove = [];
     let numberedMarkerCount = 0;
 
     let currentlyInFocus; // integer to specify each chapter is currently in focus
@@ -379,19 +376,6 @@ $(window).on('load', function() {
       });
     }
 
-    const scrollThreshold = 120; //80;
-
-    // For each block (chapter), calculate how many pixels above it
-    const titleHeight = $('div#title').outerHeight(true);
-    const headerHeight = $('div#header').outerHeight(true);
-    const navHeight = $('div#nav').outerHeight(true);
-    pixelsAbove[0] = headerHeight + navHeight - scrollThreshold; // this controls how far down you have to scroll to trigger the next chapter
-    for (let i = 1; i < chapters.length; i++) {
-      pixelsAbove[i] = $('#container' + i).offset().top - titleHeight - navHeight - 200;
-      // change at 100 pixels from top of scroll area
-    }
-    pixelsAbove.push(Number.MAX_VALUE);
-
     let currentSection = '';
 
     // Parse a "key: value; key: value" string into an object
@@ -452,149 +436,232 @@ $(window).on('load', function() {
     }
 
 
-    // elements touched on every scroll event, looked up once
-    const $contents = $('div#contents');
+    // ---- Scroll position <-> chapter ----
+    // Chapter positions are measured from the live layout (and re-measured
+    // whenever anything in the narration changes size), rather than computed
+    // once at load, so they stay exact as fonts, images and the nav bar settle.
+    // URL hashes are 1-based chapter numbers: #1 is the first chapter.
+
+    const contentsEl = document.getElementById('contents');
+    const navEl = document.getElementById('nav');
+    const headerEl = document.getElementById('header');
+    const $contents = $(contentsEl);
     const $chapterContainers = $('.chapter-container');
+    const chapterEls = $chapterContainers.toArray();
+
+    // a chapter becomes active once its top is within this many pixels of the
+    // top of the visible reading area (just below the pinned nav bar)
+    const ACTIVATION_OFFSET = 70;
+
+    let chapterTops = null; // cached offsets of each chapter within the scroll content
+
+    // When anything in the narration changes size (fonts or images loading, the
+    // nav bar wrapping, window resize/rotation), forget the cached positions and,
+    // if we are parked on a chapter from a jump, re-align it to the top.
+    function onLayoutChange() {
+      chapterTops = null;
+      if (jump) { alignToChapter(jump.chapter); }
+    }
+    if (window.ResizeObserver) {
+      const resizeObserver = new ResizeObserver(onLayoutChange);
+      chapterEls.concat([headerEl, navEl]).forEach(function(el) { resizeObserver.observe(el); });
+    }
+    $(window).on('resize', onLayoutChange);
+
+    function getChapterTops() {
+      if (!chapterTops || !window.ResizeObserver) {
+        const base = contentsEl.getBoundingClientRect().top - contentsEl.scrollTop;
+        chapterTops = chapterEls.map(function(el) { return el.getBoundingClientRect().top - base; });
+      }
+      return chapterTops;
+    }
+
+    // height of the nav bar when it is pinned over the reading area (0 on mobile, where it scrolls away)
+    function pinnedNavHeight() {
+      return window.getComputedStyle(navEl).position === 'sticky' ? navEl.offsetHeight : 0;
+    }
+
+    // the chapter whose block is at the top of the reading area for a scroll position
+    function chapterAtPosition(position) {
+      const tops = getChapterTops();
+      const line = position + pinnedNavHeight() + ACTIVATION_OFFSET;
+      let active = 0;
+      for (let i = 1; i < tops.length && tops[i] <= line; i++) {
+        active = i;
+      }
+      return active;
+    }
+
+    // A programmatic jump. While set (i.e. until the user scrolls by hand), the
+    // requested chapter stays active even if it is shorter than ACTIVATION_OFFSET,
+    // and stays aligned to the top if the layout above it changes.
+    let jump = null;
+
+    // set the scroll position so the top of chapter i sits exactly at the top of the reading area
+    function alignToChapter(i) {
+      contentsEl.scrollTop = Math.max(0, getChapterTops()[i] - pinnedNavHeight());
+      jump = {chapter: i, position: contentsEl.scrollTop}; // read back: the browser may clamp it
+    }
+
+    function scrollToChapter(i) {
+      alignToChapter(Math.max(0, Math.min(chapterEls.length - 1, i)));
+      updateMap(false);
+    }
+
+    function scrollToTop() {
+      jump = null;
+      contentsEl.scrollTop = 0;
+      updateMap(false);
+    }
+
     let scrolledPastHeader = null; // whether the header has scrolled out of view
 
-    // Execute whenever the map scrolls, or on initial load
+    // Execute whenever the narration scrolls, or on initial load
     // (wrapped so jQuery's event object isn't passed in as `initial`)
     $contents.scroll(function() { updateMap(false); });
 
+    // Any scrolling input from the user ends a jump. (Detected from input events
+    // rather than scroll position, because browsers also shift the scroll position
+    // themselves when content above changes size.) mousedown covers dragging the
+    // scrollbar; a click on a nav link starts a new jump right after it.
+    $contents.on('wheel touchstart mousedown', function() { jump = null; });
+    $(document).on('keydown', function() { jump = null; });
+
     function updateMap(initial = false) {
-      const currentPosition = $contents.scrollTop();
+      const currentPosition = contentsEl.scrollTop;
 
       // Show the back-to-top button (mobile) once the header has scrolled away.
       // (Pinning the nav bar is handled in CSS with position: sticky.)
-      const pastHeader = currentPosition >= titleHeight + headerHeight;
+      const pastHeader = currentPosition >= headerEl.offsetHeight + navEl.offsetHeight;
       if (pastHeader !== scrolledPastHeader) {
         scrolledPastHeader = pastHeader;
         $('#back-to-top').css('visibility', pastHeader ? 'visible' : 'hidden');
       }
 
-      // define what happens when we scroll
-      for (let i = 0; i < pixelsAbove.length - 1; i++) {
+      // also end the jump if the view has moved well away from it without user
+      // input on the page (e.g. stepping through find-in-page matches)
+      if (jump && Math.abs(currentPosition - jump.position) > contentsEl.clientHeight / 2) {
+        jump = null;
+      }
+      const i = jump ? jump.chapter : chapterAtPosition(currentPosition);
 
-        // execute the following if we have scrolled to a new section
-        if ( (currentPosition >= pixelsAbove[i]
-          && currentPosition < (pixelsAbove[i+1] - 2 * chapterContainerMargin)
-          && currentlyInFocus != i) || initial
-        ) {
+      // nothing more to do unless we have scrolled to a new chapter
+      if (i === currentlyInFocus && !initial) { return; }
 
-          // Update URL hash
-          location.hash = i + 1;
+      // Update URL hash without adding a history entry for every chapter scrolled past
+      history.replaceState(null, '', '#' + (i + 1));
 
-          // Remove styling for the old in-focus chapter and
-          // add it to the new active chapter
-          $chapterContainers.removeClass("in-focus").addClass("out-focus");
-          $chapterContainers.eq(i).addClass("in-focus").removeClass("out-focus");
+      // Remove styling for the old in-focus chapter and
+      // add it to the new active chapter
+      $chapterContainers.removeClass("in-focus").addClass("out-focus");
+      $chapterContainers.eq(i).addClass("in-focus").removeClass("out-focus");
 
-          currentlyInFocus = i;
-          markActiveColor(currentlyInFocus);
+      currentlyInFocus = i;
+      markActiveColor(currentlyInFocus);
 
-          const c = chapters[i];
+      const c = chapters[i];
 
-          // if the section heading has changed
-          if (c['Section'] != currentSection) {
-            currentSection = c['Section'];
-            document.title = getSetting('_mapTitle') + ': ' + c['Section'];
-            /* style the nav buttons */
-            $('[id^=nav-heading-item-]:not(#nav-heading-item-'+ c['SectionIndex'] + ')').removeClass('nav-heading-item-selected');
-            $('#nav-heading-item-'+ c['SectionIndex']).addClass('nav-heading-item-selected');
-            /* show only the marker pins in this section */
-            for (let j = 0; j < markers.length; j++) {
-              if (markers[j] && markers[j]._icon) {
-                markers[j]._icon.className = markers[j]._icon.className.replace('marker-section-active', 'marker-section-inactive');
-                if (markers[j]['Section'] == c['Section']) {
-                  markers[j]._icon.className = markers[j]._icon.className.replace('marker-section-inactive', 'marker-section-active');
-                }
-              }
+      // if the section heading has changed
+      if (c['Section'] != currentSection) {
+        currentSection = c['Section'];
+        document.title = getSetting('_mapTitle') + ': ' + c['Section'];
+        /* style the nav buttons */
+        $('[id^=nav-heading-item-]:not(#nav-heading-item-'+ c['SectionIndex'] + ')').removeClass('nav-heading-item-selected');
+        $('#nav-heading-item-'+ c['SectionIndex']).addClass('nav-heading-item-selected');
+        /* show only the marker pins in this section */
+        for (let j = 0; j < markers.length; j++) {
+          if (markers[j] && markers[j]._icon) {
+            markers[j]._icon.className = markers[j]._icon.className.replace('marker-section-active', 'marker-section-inactive');
+            if (markers[j]['Section'] == c['Section']) {
+              markers[j]._icon.className = markers[j]._icon.className.replace('marker-section-inactive', 'marker-section-active');
             }
           }
-
-          // Fly to the new marker destination if latitude and longitude exist
-          if (c['Latitude'] && c['Longitude']) {
-            const zoom = c['Zoom'] ? parseInt(c['Zoom'], 10) : Math.round(map.getZoom());
-            map.flyTo([c['Latitude'], c['Longitude']], zoom, {
-              animate: true,
-              duration: 0.75, // default is 2 seconds
-            });
-          }
-
-          $('#non-map-content').hide();
-          // show the correct non-map content if provided
-          if (c['Non-Map Content']) {
-            $('#non-map-content-inner').remove();
-            $('#non-map-content').append('<div id="non-map-content-inner">' + c['Non-Map Content'] + '</div>');
-            $('#non-map-content').show();
-          }
-
-          // Remove GeoJson overlay layer(s) existing (unless there is no marker)
-          if (c['Longitude']) {
-            jsonLayers.clearLayers();
-            jsonGeneration += 1; // invalidates any GeoJSON requests still in flight
-          }
-
-          // Fade out the map if there is no marker
-          if (c['Longitude']) {
-            $('#map').css('opacity', 1.0);
-          } else {
-            $('#map').css('opacity', 0.33);
-          }
-
-          // Load GeoJSON overlay(s); zoom to the first one if 'Zoom to GeoJSON' is set
-          loadGeoJsonOverlay(c['GeoJSON Overlay'], c['GeoJSON Feature Properties'], c, !!c['Zoom to GeoJSON']);
-          loadGeoJsonOverlay(c['GeoJSON Overlay 2'], c['GeoJSON Feature Properties 2'], c, false);
-
-          // Add chapter's overlay tiles if specified in options
-          if (c['Tile Overlay']) {
-
-            const maxNativeZoomLevel = c['Max Native Zoom'] ? parseInt(c['Max Native Zoom'], 10) : MAX_ZOOM;
-            const overlayParams = {
-              pane: c['Top Level Overlay'] ? 'topTilePane' : 'tilePane', // need to fix: pane not correctly adding
-              detectRetina: DETECT_RETINA,
-              maxNativeZoom: DETECT_RETINA ? (L.Browser.retina ? (maxNativeZoomLevel - 1) : maxNativeZoomLevel) : maxNativeZoomLevel,
-            }
-
-            // replace the overlay only if the tile URL template changed
-            if (!map.hasLayer(overlay) || overlay._url !== c['Tile Overlay']) {
-              if (overlay && map.hasLayer(overlay)) { map.removeLayer(overlay); }
-              overlay = L.tileLayer(c['Tile Overlay'], overlayParams);
-              overlay.addTo(map);
-            }
-
-            overlay.setOpacity(c['Tile Overlay Opacity'] ? c['Tile Overlay Opacity'] : 1);
-
-          } else {
-            // remove the overlay layer if it's not needed (keep it if the next slide is faded out)
-            if (map.hasLayer(overlay)) {
-              if (c['Longitude']) {
-                map.removeLayer(overlay);
-              }
-            }
-          }
-
-          // show the correct legend overlay if provided
-          if (c['Overlay Legend']) {
-            $('#legend-image').attr('src', c['Overlay Legend']);
-            $('#legend').show();
-          } else {
-            $('#legend').hide();
-          }
-
-          // Update layer credits
-          const creditHtml =  c['Map Credit'] ? '<strong>' + c['Map Credit'] + '</strong> | ' : '';
-          $('#layer-credit-wrapper').html(creditHtml);
-
-          // and close the lightbox if it's open
-          closeLightbox();
-
-          // No need to iterate through the following chapters
-          break;
         }
       }
 
+      // Fly to the new marker destination if latitude and longitude exist
+      if (c['Latitude'] && c['Longitude']) {
+        const zoom = c['Zoom'] ? parseInt(c['Zoom'], 10) : Math.round(map.getZoom());
+        map.flyTo([c['Latitude'], c['Longitude']], zoom, {
+          animate: true,
+          duration: 0.75, // default is 2 seconds
+        });
+      }
+
+      $('#non-map-content').hide();
+      // show the correct non-map content if provided
+      if (c['Non-Map Content']) {
+        $('#non-map-content-inner').remove();
+        $('#non-map-content').append('<div id="non-map-content-inner">' + c['Non-Map Content'] + '</div>');
+        $('#non-map-content').show();
+      }
+
+      // Remove GeoJson overlay layer(s) existing (unless there is no marker)
+      if (c['Longitude']) {
+        jsonLayers.clearLayers();
+        jsonGeneration += 1; // invalidates any GeoJSON requests still in flight
+      }
+
+      // Fade out the map if there is no marker
+      if (c['Longitude']) {
+        $('#map').css('opacity', 1.0);
+      } else {
+        $('#map').css('opacity', 0.33);
+      }
+
+      // Load GeoJSON overlay(s); zoom to the first one if 'Zoom to GeoJSON' is set
+      loadGeoJsonOverlay(c['GeoJSON Overlay'], c['GeoJSON Feature Properties'], c, !!c['Zoom to GeoJSON']);
+      loadGeoJsonOverlay(c['GeoJSON Overlay 2'], c['GeoJSON Feature Properties 2'], c, false);
+
+      // Add chapter's overlay tiles if specified in options
+      if (c['Tile Overlay']) {
+
+        const maxNativeZoomLevel = c['Max Native Zoom'] ? parseInt(c['Max Native Zoom'], 10) : MAX_ZOOM;
+        const overlayParams = {
+          pane: c['Top Level Overlay'] ? 'topTilePane' : 'tilePane', // need to fix: pane not correctly adding
+          detectRetina: DETECT_RETINA,
+          maxNativeZoom: DETECT_RETINA ? (L.Browser.retina ? (maxNativeZoomLevel - 1) : maxNativeZoomLevel) : maxNativeZoomLevel,
+        }
+
+        // replace the overlay only if the tile URL template changed
+        if (!map.hasLayer(overlay) || overlay._url !== c['Tile Overlay']) {
+          if (overlay && map.hasLayer(overlay)) { map.removeLayer(overlay); }
+          overlay = L.tileLayer(c['Tile Overlay'], overlayParams);
+          overlay.addTo(map);
+        }
+
+        overlay.setOpacity(c['Tile Overlay Opacity'] ? c['Tile Overlay Opacity'] : 1);
+
+      } else {
+        // remove the overlay layer if it's not needed (keep it if the next slide is faded out)
+        if (map.hasLayer(overlay)) {
+          if (c['Longitude']) {
+            map.removeLayer(overlay);
+          }
+        }
+      }
+
+      // show the correct legend overlay if provided
+      if (c['Overlay Legend']) {
+        $('#legend-image').attr('src', c['Overlay Legend']);
+        $('#legend').show();
+      } else {
+        $('#legend').hide();
+      }
+
+      // Update layer credits
+      const creditHtml =  c['Map Credit'] ? '<strong>' + c['Map Credit'] + '</strong> | ' : '';
+      $('#layer-credit-wrapper').html(creditHtml);
+
+      // and close the lightbox if it's open
+      closeLightbox();
     }
+
+    // Back/forward buttons or an edited URL: go to the chapter in the hash
+    $(window).on('hashchange', function() {
+      const n = parseInt(location.hash.slice(1), 10);
+      if (n >= 1) { scrollToChapter(n - 1); }
+    });
 
     /* back to top button at the bottom */
     $('#contents').append(" \
@@ -605,11 +672,10 @@ $(window).on('load', function() {
         </a> \
       </div> \
     ");
-    $('#space-at-the-bottom a').click(function() {
-      $('#contents').animate({
-        scrollTop: 0
-      }, 0)
-     });
+    $('#space-at-the-bottom a').click(function(e) {
+      e.preventDefault();
+      scrollToTop();
+    });
 
 
     let endPixels = parseInt(getSetting('_pixelsAfterFinalChapter') || '0', 10);
@@ -624,11 +690,8 @@ $(window).on('load', function() {
     for (let i = 0; i < markers.length; i++) {
       if (markers[i]) {
         markers[i].addTo(map);
-        markers[i]['_pixelsAbove'] = pixelsAbove[i];
         markers[i].on('click', function() {
-          const pixels = parseInt(this._pixelsAbove, 10) + 20;
-          $('div#contents').animate({
-            scrollTop: pixels + 'px'}, 0);
+          scrollToChapter(i);
         });
         bounds.push(markers[i].getLatLng());
 
@@ -655,7 +718,7 @@ $(window).on('load', function() {
     // Create heading navigation bar
     for (let i = 0; i < headingList.length; i++) {
       headingList[i]['button'] = $('<a>', {
-          href: '#' + headingList[i]['index'],
+          href: '#' + (headingList[i]['index'] + 1),
         }).append(headingList[i]['name']);
       headingList[i]['wrapper'] = $('<li>', {
           class: 'nav-heading-item',
@@ -668,22 +731,14 @@ $(window).on('load', function() {
     $('div#nav').css({'height': $('#nav-bar').outerHeight()});
 
     // Create back-to-top link for mobile
-    $('div#back-to-top').click(function(){
-      $('div#contents').animate({
-        scrollTop: '0px'}, 0);
-    });
+    $('div#back-to-top').click(scrollToTop);
 
-    // nav height now that the nav bar has been added (navHeight above was measured before)
-    const navHeightWithBar = $('div#nav').outerHeight(true);
-
-    // Update links in navigation bar
+    // Navigation bar links jump to the top of their chapter
     for (let i = 0; i < headingList.length; i++) {
-      headingList[i]['button'].data('position', $('#container' + headingList[i]['index']).offset().top);
-      headingList[i]['button'].click(function() {
-        const target = $(this).data('position') - titleHeight - navHeightWithBar - scrollThreshold;
-        $('#contents').animate({
-          scrollTop: target
-        }, 0);
+      const chapterIndex = headingList[i]['index'];
+      headingList[i]['button'].click(function(e) {
+        e.preventDefault();
+        scrollToChapter(chapterIndex);
       });
     }
 
@@ -713,18 +768,12 @@ $(window).on('load', function() {
       $(this).append(tooltip);
     });
 
-    // On first load, check hash and if it contains an number > 1, scroll down, else update map from initial location
+    // On first load, go to the chapter in the hash (e.g. #41), else start at the top
     const parsedHash = parseInt(location.hash.slice(1) || '0', 10);
-    if ((!parsedHash) || parsedHash === 1) {
-      updateMap(true);
+    if (parsedHash > 1) {
+      scrollToChapter(parsedHash - 1);
     } else {
-      const containerId = parsedHash - 1;
-      if (containerId > 0) {
-        const target = $('#container' + containerId).offset().top - titleHeight - navHeight - scrollThreshold;
-        $('#contents').animate({
-          scrollTop: target
-        }, 0);
-      }
+      updateMap(true);
     }
 
 
