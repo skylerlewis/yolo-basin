@@ -1,6 +1,6 @@
 # Yolo Basin Storymap
 
-**Live link to beta version (under active development): https://skylerlewis.github.io/yolo-basin/**
+**Live link to storymap app: https://yolobasin.github.io/storymap/**
 
 [<img src="./media/ybf-logo.jpg" title="Yolo Basin Foundation Logo" height="100px" />](https://yolobasin.org)
 
