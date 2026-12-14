@@ -766,6 +766,47 @@ $(window).on('load', function() {
       .append(tooltipLinks)
       .append(tooltipImage);
       $(this).append(tooltip);
+      // Re-place an open tooltip once its plate image arrives and its height is known
+      tooltipImage.on('load', function() {
+        if (tooltip.parent().hasClass('tooltip-open')) { placeTooltip(tooltip); }
+      });
+    });
+
+    // Bird tooltips open on hover with a mouse; on touch screens a tap toggles them.
+    // Tapping elsewhere closes them. Mouse clicks are ignored so desktop behavior is unchanged.
+    function placeTooltip(tooltip) {
+      tooltip.removeClass('tooltip-above');
+      const panel = contentsEl.getBoundingClientRect();
+      const word = tooltip.parent()[0].getBoundingClientRect();
+      const height = tooltip.outerHeight();
+      const spaceBelow = panel.bottom - word.bottom;
+      const spaceAbove = word.top - Math.max(panel.top, navEl.getBoundingClientRect().bottom);
+      if (height > spaceBelow && spaceAbove > spaceBelow) {
+        tooltip.addClass('tooltip-above');
+      }
+      // Still doesn't fit (short phone panel): scroll just enough to bring it all into view
+      const box = tooltip[0].getBoundingClientRect();
+      const visibleTop = Math.max(panel.top, navEl.getBoundingClientRect().bottom);
+      if (box.bottom > panel.bottom) {
+        contentsEl.scrollBy({top: Math.min(box.bottom - panel.bottom + 8, box.top - visibleTop), behavior: 'smooth'});
+      } else if (box.top < visibleTop) {
+        contentsEl.scrollBy({top: box.top - visibleTop - 8, behavior: 'smooth'});
+      }
+    }
+    function closeTooltips(except) {
+      $('.taxon.tooltip-open').not(except).removeClass('tooltip-open');
+    }
+    let lastPointerType = 'mouse';
+    $(document).on('pointerdown', function(e) {
+      lastPointerType = e.originalEvent.pointerType || 'mouse';
+      if (!$(e.target).closest('.taxon').length) { closeTooltips(); }
+    });
+    $('.taxon').on('click', function(e) {
+      if (lastPointerType === 'mouse' || $(e.target).closest('.tooltip a').length) { return; }
+      const taxon = $(this);
+      closeTooltips(taxon);
+      taxon.toggleClass('tooltip-open');
+      if (taxon.hasClass('tooltip-open')) { placeTooltip(taxon.children('.tooltip')); }
     });
 
     // On first load, go to the chapter in the hash (e.g. #41), else start at the top

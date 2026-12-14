@@ -476,13 +476,30 @@ a, a:visited, a:hover {
   border-color: #555 transparent transparent transparent;
 }*/
 
-.taxon:hover, .taxon:active {
+/* Hover only where a real pointer can hover; touch screens toggle .tooltip-open by tap
+   (see storymap.js) so a tooltip doesn't get stuck open by sticky touch-hover. */
+@media (hover: hover) {
+  .taxon:hover {
+    color: #00718f;
+  }
+  .taxon:hover .tooltip {
+    visibility: visible;
+    opacity: 1;
+  }
+}
+
+.taxon.tooltip-open {
   color: #00718f;
 }
 
-.taxon:hover .tooltip, .taxon:active .tooltip {
+.taxon.tooltip-open .tooltip {
   visibility: visible;
   opacity: 1;
+}
+
+/* Opened near the bottom of the text panel: show above the bird name instead */
+.taxon .tooltip.tooltip-above {
+  bottom: 100%;
 }
 
 .tooltip-title {
